@@ -589,9 +589,14 @@ Two notes for whoever repeats this run:
   `NGINXWithConfigDeployment` fixture — so it is pulled at test time and counts against the same 90s
   `WaitForEndpoints` budget.
 
-Published to `docker.io/continuousfuckup/ingress-nginx-patch`:
+**These tags were deleted from Docker Hub on 2026-12-16** once `-go1.27.5` superseded them. Keeping an image
+pullable that carries a fixable HIGH (`CVE-2026-97050`) plus two unfixed `patch` mediums would have meant
+offering a knowingly vulnerable artifact. The digests are kept here as a record only — they no longer resolve,
+and anything pinned to one of them now fails to pull rather than quietly continuing to run.
 
-| Tag | Registry digest |
+Formerly at `docker.io/continuousfuckup/ingress-nginx-patch`:
+
+| Tag (deleted) | Registry digest |
 | --- | --- |
 | `v1.15.1-nginx1.31.11-go1.26.12` (manifest list) | `sha256:d483359d4427bc7dc1925c20ea02f3d26c5ffcead81e516709e0419434fa4caf` |
 | `v1.15.1-nginx1.31.11-go1.26.12-chroot` (manifest list) | `sha256:17ee18ad21fd8e806e673372d6a5b41f69a413ad4557127828eab2d6efdb8ec9` |

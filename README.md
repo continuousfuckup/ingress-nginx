@@ -139,9 +139,10 @@ One repository holds everything, separated by tag.
 | `v1.15.1-nginx1.31.11-go1.27.5-chroot-amd64` | chroot controller, x86-64 | `sha256:9b2477fee702c4b5b8102d5c4d3ae75288429ad4fed3ee8b7c44431d5073f8a3` |
 | `v1.15.1-nginx1.31.11-go1.27.5-chroot-arm64` | chroot controller, arm64 | `sha256:68d5bc924506c5be8165c7c92f54333732c6ce68c600ad2411ada2404a974bd8` |
 
-Superseded, still present in the registry: the `-go1.26.12` tags. They carry the same NGINX core but a Go
-toolchain affected by CVE-2026-97050 and a runtime `patch` package with two unfixed mediums. Do not deploy
-them.
+The earlier `-go1.26.12` tags have been **deleted from the registry**. They carried the same NGINX core but a
+Go toolchain affected by CVE-2026-97050 and a runtime `patch` package with two unfixed mediums, so leaving
+them pullable would have meant offering a knowingly vulnerable image. Anything pinned to one of those digests
+will now fail to pull rather than quietly keep running.
 
 The tag encodes the upstream controller release, the NGINX core and the Go toolchain, because all three move
 independently. Tags are never republished with different contents: the chart defaults to
