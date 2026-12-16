@@ -61,3 +61,7 @@ cmd/plugin/release/LICENSE
 tmp/
 test/junitreports/
 tests/__snapshot__
+
+# Fork: SSH keys for the continuousfuckup/ingress-nginx remote — never commit these
+id_continousfuckup
+id_continousfuckup.pub
