@@ -81,12 +81,29 @@ Go `stdlib`, affected `>=1.25.0, <1.27.5`) is **absent from OSV**, where trivy s
 Scout reported it. Had the toolchain stayed on the 1.26 branch — where no release fixes it — trivy would have
 kept reporting a clean image indefinitely.
 
-The five Scout findings that remain all read `Fixed version: not fixed` and are identical on both platforms:
-`CVE-2026-33186` (CRITICAL, `grpc`), `CVE-2026-0994` (HIGH, `protobuf`), `CVE-2026-58055` (MEDIUM,
-`nghttp2`), `CVE-2025-60876` (MEDIUM, `busybox`), `CVE-2025-8732` (LOW, `libxml2`). They clear on a plain
-rebuild once Alpine ships packages; nothing in this repository needs to change. `grpc` and `protobuf` are
-present only because the base image builds the OpenTelemetry module, so dropping that module is the one
-available lever on the critical — at the cost of OTel tracing. It has not been taken.
+The five Scout findings that remain all read `Fixed version: not fixed` and are identical on both platforms.
+**Four of them name a component this image does not contain**, verified against the filesystem of the
+published arm64 image rather than inferred:
+
+| CVE | Package | Vulnerable component | Verified in image |
+| --- | --- | --- | --- |
+| `CVE-2026-33186` (CRITICAL 9.1) | `grpc` 1.76.0-r2 | gRPC-**Go** server routing; fixed grpc-go 1.79.3 | **absent** — ships gRPC C++ (`libgrpc++.so.1.76`); `strings` on the controller binary finds no `google.golang.org/grpc`; `go.mod` is already at 1.79.3; no gRPC server exists |
+| `CVE-2026-0994` (HIGH) | `protobuf` 31.1-r1 | **Python** protobuf `json_format.ParseDict()` | **absent** — no `python3`, no `google.protobuf` |
+| `CVE-2026-58055` (MEDIUM) | `nghttp2` 1.69.0-r0 | **nghttpx** proxy daemon | **absent** — only `libnghttp2.so.14` |
+| `CVE-2025-8732` (LOW) | `libxml2` 2.13.9-r2 | **`xmlcatalog`** CLI, local attack required | **absent** — library only |
+| `CVE-2025-60876` (MEDIUM 6.5) | `busybox` 1.37.0-r31 | BusyBox **wget** request-target CRLF injection | `/usr/bin/wget` **present**, but no caller in the controller, Lua or template layer |
+
+Scanners match advisories to packages largely by name and version range, and `grpc`, `protobuf` and `nghttp2`
+each name a family with several independent implementations — a Go advisory and an Alpine C++ package share
+a name but not a codebase. Re-run the check rather than trusting this table; the commands are one
+`docker run --rm --entrypoint sh <image> -c 'command -v …'` away.
+
+Residual uncertainty, stated plainly: Alpine may have curated the `grpc` mapping for a reason not visible in
+the advisory. The advisory text is specific to gRPC-Go's routing and the Go `grpc/authz` package, but that is
+an assessment, not a vendor statement.
+
+Consequently, dropping the OpenTelemetry module — the only lever that would remove `grpc` and `protobuf` —
+would remove two findings and, on this analysis, no vulnerability. It has not been done.
 
 ## What changed relative to upstream
 

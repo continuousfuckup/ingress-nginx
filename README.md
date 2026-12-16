@@ -96,21 +96,36 @@ So: a clean trivy report on an Alpine-based image means "nothing with an availab
 
 ### The five remaining findings
 
-Every one of them has **`Fixed version: not fixed`** — there is no newer Alpine 3.23 package to move to.
-Identical on amd64 and arm64.
+Every one has **`Fixed version: not fixed`** — there is no newer Alpine 3.23 package to move to. Identical on
+amd64 and arm64.
 
-| Severity | CVE | Package | Why it is in the image |
-| --- | --- | --- | --- |
-| CRITICAL | CVE-2026-33186 | `grpc` 1.76.0-r2 | OpenTelemetry module links against it |
-| HIGH | CVE-2026-0994 | `protobuf` 31.1-r1 | OpenTelemetry module links against it |
-| MEDIUM | CVE-2026-58055 | `nghttp2` 1.69.0-r0 | HTTP/2 support |
-| MEDIUM | CVE-2025-60876 | `busybox` 1.37.0-r31 | Alpine base userland |
-| LOW | CVE-2025-8732 | `libxml2` 2.13.9-r2 | ModSecurity |
+**Four of the five name a component this image does not contain.** Each was checked against the actual
+filesystem, not inferred:
 
-They will clear on a plain rebuild once Alpine ships the packages — nothing in this repository needs to
-change for that. The `grpc` and `protobuf` pair is the only one with an alternative: both are present solely
-because the base image builds the OpenTelemetry module, so dropping that module would shed a critical at the
-cost of losing OTel tracing. That is a functional tradeoff, not a free win, and it has not been taken.
+| Severity | CVE | Package | What is actually vulnerable | Present here? |
+| --- | --- | --- | --- | --- |
+| CRITICAL 9.1 | CVE-2026-33186 | `grpc` 1.76.0-r2 | gRPC-**Go** server routing (`:path` without a leading slash bypasses `grpc/authz` deny rules); fixed in grpc-go 1.79.3 | **No.** The image ships gRPC **C++** (`libgrpc++.so.1.76`, `libgrpc.so.51`). The controller binary contains zero `google.golang.org/grpc` references, `go.mod` is already at the fixed 1.79.3, and nothing here runs a gRPC server |
+| HIGH | CVE-2026-0994 | `protobuf` 31.1-r1 | **Python** protobuf — `json_format.ParseDict()` recursion-depth bypass (PYSEC-2026-1805) | **No.** No `python3` interpreter and no `google.protobuf` module; only the C++ `libprotobuf` |
+| MEDIUM | CVE-2026-58055 | `nghttp2` 1.69.0-r0 | **nghttpx**, nghttp2's standalone proxy daemon (request smuggling via Upgrade + Content-Length) | **No.** `nghttpx` is absent; only `libnghttp2.so.14` is linked, for NGINX's HTTP/2 |
+| LOW | CVE-2025-8732 | `libxml2` 2.13.9-r2 | the **`xmlcatalog`** CLI tool, uncontrolled recursion, local access required | **No.** The binary is absent; only the library ships |
+| MEDIUM 6.5 | CVE-2025-60876 | `busybox` 1.37.0-r31 | BusyBox **wget** accepting raw CR/LF in the request target, allowing header injection | **Binary present** at `/usr/bin/wget`. Nothing in the controller, Lua or template layer invokes it, so there is no path by which a request can reach it |
+
+Why this happens: scanners match advisories to packages largely by **name and version range**, and `grpc`,
+`protobuf` and `nghttp2` each name a family with multiple independent implementations. A Go advisory and an
+Alpine C++ package share a name but not a codebase.
+
+**This does not mean "ignore your scanner."** It means a finding is a question, not a verdict — the useful
+work is checking whether the vulnerable component is in your image and reachable. The above is that check,
+with its evidence, so you can repeat it rather than take it on trust.
+
+One caveat stated honestly: it is possible Alpine curated the `grpc` mapping for a reason not visible from
+the advisory. The advisory text is unambiguous that the defect is in gRPC-Go's server routing and the Go
+`grpc/authz` package, neither of which exists in this image, but that is an assessment, not a vendor
+statement.
+
+Because `grpc` and `protobuf` are present only to support the OpenTelemetry module, dropping that module
+would remove two findings — but, on the analysis above, no actual vulnerability. It has not been done, and
+doing it to improve a scan score would be theatre.
 
 ### What *was* fixable and has been fixed
 
