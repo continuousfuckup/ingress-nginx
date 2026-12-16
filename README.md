@@ -36,10 +36,10 @@ meaning of a ConfigMap setting that an NGINX default flip would otherwise have i
 | --- | --- |
 | Based on | upstream `kubernetes/ingress-nginx` v1.15.1 (commit `dbb11b92d`) |
 | NGINX core | **1.31.11** (upstream ships 1.27.1) |
-| Go toolchain | **1.26.12** (upstream ships 1.26.1) |
-| CVE scan | **0 findings** — trivy 0.77.0, OS packages and all Go binaries, on every published image |
+| Go toolchain | **1.27.5** (upstream ships 1.26.1) |
+| CVE scan | **no fixable findings remain.** trivy 0.77.0: 0. Docker Scout: 5, all with no upstream fix available — see [Scanner coverage](#scanner-coverage-and-what-is-not-fixed) |
 | e2e | full suite passes on arm64: 451 specs, 0 failures, 0 errors, 2 skipped, 0 flakes |
-| Source branch | [`nginx-1.31.11-go1.26.12`](https://github.com/continuousfuckup/ingress-nginx/tree/nginx-1.31.11-go1.26.12) |
+| Source branch | [`nginx-1.31.11-go1.27.5`](https://github.com/continuousfuckup/ingress-nginx/tree/nginx-1.31.11-go1.27.5) |
 
 ### What that cleared
 
@@ -61,19 +61,69 @@ That rebase also cleared every OS-package finding, which left the three Go binar
 
 | Component | Upstream v1.15.1 | Here |
 | --- | --- | --- |
-| Go toolchain (`stdlib`) | 1.26.1 | 1.26.12 |
+| Go toolchain (`stdlib`) | 1.26.1 | 1.27.5 |
 | `golang.org/x/net` | 0.52.0 | 0.65.0 |
 | `golang.org/x/text` | 0.35.0 | 0.45.0 |
 | `golang.org/x/sys` | 0.42.0 | 0.51.0 |
 | `go-openapi/swag` (+11 submodules) | 0.25.5 | 0.30.1 |
 | `go.opentelemetry.io/otel`, `otel/trace` | 1.42.0 | 1.48.0 |
 
-A clean scan is a statement about *today's* vulnerability database, not about the code. It will rot. Check it
-yourself before you deploy:
+A scan result is a statement about *today's* vulnerability database, not about the code. It will rot. Check it
+yourself before you deploy, with more than one scanner — see below for why that matters:
 
 ```bash
-trivy image continuousfuckup/ingress-nginx-patch:v1.15.1-nginx1.31.11-go1.26.12
+trivy image      continuousfuckup/ingress-nginx-patch:v1.15.1-nginx1.31.11-go1.27.5
+docker scout cves --only-fixed=false continuousfuckup/ingress-nginx-patch:v1.15.1-nginx1.31.11-go1.27.5
 ```
+
+## Scanner coverage, and what is NOT fixed
+
+**These images are not CVE-free, and no rebuild can make them so right now.** Two scanners disagree about
+them, and both are correct about different things:
+
+| Scanner | Result |
+| --- | --- |
+| trivy 0.77.0 | 0 findings |
+| Docker Scout | 5 findings — 1 critical, 1 high, 2 medium, 1 low |
+
+The disagreement is structural, not a bug in either tool. **Alpine's security database is fix-based**: an
+advisory is published once a fixed package version exists. Trivy reads that database, so a vulnerability
+Alpine has acknowledged but not yet fixed is invisible to it *by construction*. Scout cross-references NVD,
+which records the vulnerability regardless of whether a fix exists.
+
+So: a clean trivy report on an Alpine-based image means "nothing with an available fix is missing", not
+"nothing is wrong". Do not read it as the latter. Upstream v1.15.1 is also affected by all five of these.
+
+### The five remaining findings
+
+Every one of them has **`Fixed version: not fixed`** — there is no newer Alpine 3.23 package to move to.
+Identical on amd64 and arm64.
+
+| Severity | CVE | Package | Why it is in the image |
+| --- | --- | --- | --- |
+| CRITICAL | CVE-2026-33186 | `grpc` 1.76.0-r2 | OpenTelemetry module links against it |
+| HIGH | CVE-2026-0994 | `protobuf` 31.1-r1 | OpenTelemetry module links against it |
+| MEDIUM | CVE-2026-58055 | `nghttp2` 1.69.0-r0 | HTTP/2 support |
+| MEDIUM | CVE-2025-60876 | `busybox` 1.37.0-r31 | Alpine base userland |
+| LOW | CVE-2025-8732 | `libxml2` 2.13.9-r2 | ModSecurity |
+
+They will clear on a plain rebuild once Alpine ships the packages — nothing in this repository needs to
+change for that. The `grpc` and `protobuf` pair is the only one with an alternative: both are present solely
+because the base image builds the OpenTelemetry module, so dropping that module would shed a critical at the
+cost of losing OTel tracing. That is a functional tradeoff, not a free win, and it has not been taken.
+
+### What *was* fixable and has been fixed
+
+Three findings Scout reported on the earlier `-go1.26.12` build are gone:
+
+- **CVE-2026-97050** (high, 7.5, Go `stdlib`) — affected range `>=1.25.0, <1.27.5`. No 1.26.x release fixes
+  it; 1.26.12 was the newest and still vulnerable. This is why the toolchain here is **1.27.5** rather than
+  the newest patch of the branch upstream pinned. Trivy never reported it — the CVE is absent from OSV, which
+  is where trivy sources Go advisories.
+- **CVE-2026-56288 / CVE-2026-56289** (medium, `patch` 2.8-r0) — `patch(1)` was installed into the *runtime*
+  stage of the NGINX base image as well as the builder. `build.sh` installs its own copy to apply the NGINX
+  patches, and nothing in the controller, Lua or template layer shells out to it at runtime, so the runtime
+  copy was removed.
 
 ## Images
 
@@ -82,12 +132,16 @@ One repository holds everything, separated by tag.
 
 | Tag | Contents | Digest |
 | --- | --- | --- |
-| `v1.15.1-nginx1.31.11-go1.26.12` | **manifest list — deploy this one** | `sha256:d483359d4427bc7dc1925c20ea02f3d26c5ffcead81e516709e0419434fa4caf` |
-| `v1.15.1-nginx1.31.11-go1.26.12-chroot` | manifest list, chroot variant | `sha256:17ee18ad21fd8e806e673372d6a5b41f69a413ad4557127828eab2d6efdb8ec9` |
-| `v1.15.1-nginx1.31.11-go1.26.12-amd64` | controller, x86-64 | `sha256:3a8c2eec62b481eb41596228696ab6ca4b1a147f08e611d87899dc2673deaf6b` |
-| `v1.15.1-nginx1.31.11-go1.26.12-arm64` | controller, arm64 | `sha256:71e65c8381545296fe8524d05cd8b1ff06cdaa35a02f48cfaac8bb1095b79c6e` |
-| `v1.15.1-nginx1.31.11-go1.26.12-chroot-amd64` | chroot controller, x86-64 | `sha256:8f8dbfced7a288590a39d499e561fa73d4501a8bd796f19937d08c58d2cbeff2` |
-| `v1.15.1-nginx1.31.11-go1.26.12-chroot-arm64` | chroot controller, arm64 | `sha256:bb434e02f7950201bc159716fee2ad9ef6e24cab397c097043d159ed9365e960` |
+| `v1.15.1-nginx1.31.11-go1.27.5` | **manifest list — deploy this one** | `sha256:72ff3e6dda006bd057e10deffc5ec2349e08c1990c844e578c1b83ebd80961b3` |
+| `v1.15.1-nginx1.31.11-go1.27.5-chroot` | manifest list, chroot variant | `sha256:3ef2a00819e95e5f3e7ccf07c6d197f50864bdc51a6a8ef7d1ca25456af2017d` |
+| `v1.15.1-nginx1.31.11-go1.27.5-amd64` | controller, x86-64 | `sha256:81eb7ab375cd53e889622627efd118cef3609f4ce4211f795353cf471f8cdec1` |
+| `v1.15.1-nginx1.31.11-go1.27.5-arm64` | controller, arm64 | `sha256:7a8779105b533735adb83ab87ff94eaec9a3bc415a23789fee588a5f45ee0db7` |
+| `v1.15.1-nginx1.31.11-go1.27.5-chroot-amd64` | chroot controller, x86-64 | `sha256:9b2477fee702c4b5b8102d5c4d3ae75288429ad4fed3ee8b7c44431d5073f8a3` |
+| `v1.15.1-nginx1.31.11-go1.27.5-chroot-arm64` | chroot controller, arm64 | `sha256:68d5bc924506c5be8165c7c92f54333732c6ce68c600ad2411ada2404a974bd8` |
+
+Superseded, still present in the registry: the `-go1.26.12` tags. They carry the same NGINX core but a Go
+toolchain affected by CVE-2026-97050 and a runtime `patch` package with two unfixed mediums. Do not deploy
+them.
 
 The tag encodes the upstream controller release, the NGINX core and the Go toolchain, because all three move
 independently. Tags are never republished with different contents: the chart defaults to
@@ -114,7 +168,7 @@ controller:
   image:
     # setting `repository` replaces registry + image entirely
     repository: continuousfuckup/ingress-nginx-patch
-    tag: v1.15.1-nginx1.31.11-go1.26.12
+    tag: v1.15.1-nginx1.31.11-go1.27.5
     digest: null          # REQUIRED — see above
     digestChroot: null
     pullPolicy: IfNotPresent
@@ -155,7 +209,7 @@ Move one low-risk Ingress across with `ingressClassName: nginx-next`, watch it, 
 # must report 1.31.11 — if it says 1.27.1, the digest override did not take effect
 kubectl -n <namespace> exec deploy/<release>-controller -- nginx -V 2>&1 | head -3
 
-# must report v1.15.1-nginx1.31.11-go1.26.12
+# must report v1.15.1-nginx1.31.11-go1.27.5
 kubectl -n <namespace> exec deploy/<release>-controller -- /nginx-ingress-controller --version
 
 kubectl -n <namespace> get pods -l app.kubernetes.io/component=controller \

@@ -10,9 +10,9 @@ self-maintained.
 
 | | |
 | --- | --- |
-| Source | <https://github.com/continuousfuckup/ingress-nginx>, branch `nginx-1.31.11-go1.26.12` (forked from `kubernetes/ingress-nginx` at the v1.15.1 release commit `dbb11b92d`) |
+| Source | <https://github.com/continuousfuckup/ingress-nginx>, branch `nginx-1.31.11-go1.27.5` (forked from `kubernetes/ingress-nginx` at the v1.15.1 release commit `dbb11b92d`) |
 | Images | `docker.io/continuousfuckup/ingress-nginx-patch` |
-| Deployable tag | `v1.15.1-nginx1.31.11-go1.26.12` (manifest list, amd64 + arm64) |
+| Deployable tag | `v1.15.1-nginx1.31.11-go1.27.5` (manifest list, amd64 + arm64) |
 
 ### Security content of the current core
 
@@ -41,7 +41,7 @@ binary, plus 22 module CVEs in the controller binary alone.
 
 | Component | Was | Now | Floor demanded by the scan |
 | --- | --- | --- | --- |
-| Go toolchain (`stdlib`) | 1.26.1 | 1.26.12 | 1.26.12 — 5 CVEs (`CVE-2026-97044`, `-97047`, `-97048`, `-97049`, `-97053`) are fixed only in 1.26.12/1.27.5 |
+| Go toolchain (`stdlib`) | 1.26.1 | 1.27.5 | **1.27.5** — trivy's floor was 1.26.12, but Docker Scout additionally reports `CVE-2026-97050` (HIGH 7.5) against `>=1.25.0, <1.27.5`, which no 1.26.x release fixes |
 | `golang.org/x/net` | 0.52.0 | 0.65.0 | 0.64.0 — 17 CVEs across eight fix tiers |
 | `golang.org/x/text` | 0.35.0 | 0.45.0 | 0.41.0 — `CVE-2026-56851`, `CVE-2026-56852` |
 | `golang.org/x/sys` | 0.42.0 | 0.51.0 | 0.44.0 — `CVE-2026-39824` |
@@ -59,7 +59,34 @@ Two consequences of the resolution, both deliberate:
   0.52.0, so holding it is not an option.
 - `go-openapi/jsonpointer` moved 0.22.5 → 1.0.4 as part of the swag family bump.
 
-The `go` directive in `go.mod` stays at `1.26.1`, so nothing here forces a toolchain newer than the pin.
+The `go` directive in `go.mod` stays at `1.26.1`. The toolchain is newer than the directive, which is fine —
+the directive sets the language version, not a ceiling.
+
+### Scanner coverage — trivy alone is not enough here
+
+**Use two scanners.** trivy and Docker Scout disagree about these images, and the disagreement is structural:
+
+| Scanner | On `-go1.27.5` | On upstream v1.15.1 |
+| --- | --- | --- |
+| trivy 0.77.0 | 0 findings | 461 (195 unique) |
+| Docker Scout | 5 findings, none fixable | affected by the same 5, plus everything trivy reports |
+
+Alpine's security database is **fix-based**: an advisory lands once a fixed package exists. trivy reads that
+database, so an acknowledged-but-unfixed Alpine vulnerability is invisible to it *by construction*. Scout
+cross-references NVD, which records the vulnerability regardless. A clean trivy report therefore means
+"nothing with an available fix is missing" — not "nothing is wrong".
+
+There is also one genuine trivy gap, which is what drove the move to Go 1.27.5: `CVE-2026-97050` (HIGH 7.5,
+Go `stdlib`, affected `>=1.25.0, <1.27.5`) is **absent from OSV**, where trivy sources its Go advisories. Only
+Scout reported it. Had the toolchain stayed on the 1.26 branch — where no release fixes it — trivy would have
+kept reporting a clean image indefinitely.
+
+The five Scout findings that remain all read `Fixed version: not fixed` and are identical on both platforms:
+`CVE-2026-33186` (CRITICAL, `grpc`), `CVE-2026-0994` (HIGH, `protobuf`), `CVE-2026-58055` (MEDIUM,
+`nghttp2`), `CVE-2025-60876` (MEDIUM, `busybox`), `CVE-2025-8732` (LOW, `libxml2`). They clear on a plain
+rebuild once Alpine ships packages; nothing in this repository needs to change. `grpc` and `protobuf` are
+present only because the base image builds the OpenTelemetry module, so dropping that module is the one
+available lever on the critical — at the cost of OTel tracing. It has not been taken.
 
 ## What changed relative to upstream
 
@@ -71,10 +98,12 @@ The `go` directive in `go.mod` stays at `1.26.1`, so nothing here forces a toolc
 | Lua/OpenResty | component pins aligned to the OpenResty `1.31.8.1` matrix — `lua-nginx-module v0.10.32rc7`, `stream-lua v0.0.20rc3`, `lua-resty-core v0.1.35rc2`, `luajit2 v2.1-20261023`, and others |
 | `ngx_devel_kit` | source moved from `vision5` (stalled at v0.3.4) to the maintained `openresty` fork at v0.3.6 |
 | Template | `nginx.tmpl` now emits `keepalive 0;` when `upstream-keepalive-connections: 0`, because nginx 1.29.7 made upstream keepalive default-on |
-| Base image tag | `images/nginx/TAG` → `v2.3.1` |
-| Go toolchain | `GOLANG_VERSION` `1.26.1` → `1.26.12`, to clear 48 `stdlib` CVEs in the three shipped binaries |
-| Go builder image | `golang:${GOLANG_VERSION}-alpine3.23` → `-alpine3.25` (Makefile:113 and five `images/*/rootfs/Dockerfile`), because no `alpine3.23` tag is published for Go 1.26.12. Runtime bases stay `alpine:3.23.3` |
+| Base image tag | `images/nginx/TAG` → `v2.3.2` |
+| Go toolchain | `GOLANG_VERSION` `1.26.1` → `1.27.5`, to clear 48 `stdlib` CVEs in the three shipped binaries plus `CVE-2026-97050`, which has no fix on the 1.26 branch |
+| Go builder image | `golang:${GOLANG_VERSION}-alpine3.23` → `-alpine3.25` (Makefile:113 and five `images/*/rootfs/Dockerfile`), because no `alpine3.23` tag is published for Go 1.26.12 or 1.27.5. Runtime bases stay `alpine:3.23.3` |
 | Go dependencies | `x/net` 0.52.0 → 0.65.0, `x/text` 0.35.0 → 0.45.0, `x/sys` 0.42.0 → 0.51.0, `go-openapi/swag` (12 submodules) 0.25.5 → 0.30.1, `otel`/`otel/trace` 1.42.0 → 1.48.0 |
+| Runtime `patch` | removed from the runtime `apk add` in `images/nginx/rootfs/Dockerfile`. `build.sh:157` installs its own copy for the builder stage and applies the patches at `:430`; nothing in the controller, Lua or template layer shells out to `patch(1)` at runtime. Clears `CVE-2026-56288` and `CVE-2026-56289` |
+| Provenance labels | `org.opencontainers.image.{title,source,documentation,vendor}` in `rootfs/Dockerfile` and `rootfs/Dockerfile-chroot` repointed at this fork, and `REPO_INFO` passed explicitly at build time so `--version` stops reporting `kubernetes/ingress-nginx` as the source |
 
 The Go controller *source* is unchanged — only the toolchain and the module pins moved. The `rc`-suffixed Lua module versions are not prereleases in any
 meaningful sense: the newest *stable* `lua-nginx-module` (v0.10.31) does not support nginx 1.31.x at all, and
@@ -102,10 +131,10 @@ One Docker Hub repository holds everything, separated by tag:
 
 | Tag | Contents |
 | --- | --- |
-| `v1.15.1-nginx1.31.11-go1.26.12-amd64` | controller image, x86-64 |
-| `v1.15.1-nginx1.31.11-go1.26.12-arm64` | controller image, arm64 |
-| `v1.15.1-nginx1.31.11-go1.26.12` | manifest list pointing at both of the above — the tag you deploy |
-| `v1.15.1-nginx1.31.11-go1.26.12-chroot` | the chroot controller variant (optional, same arch-suffix scheme) |
+| `v1.15.1-nginx1.31.11-go1.27.5-amd64` | controller image, x86-64 |
+| `v1.15.1-nginx1.31.11-go1.27.5-arm64` | controller image, arm64 |
+| `v1.15.1-nginx1.31.11-go1.27.5` | manifest list pointing at both of the above — the tag you deploy |
+| `v1.15.1-nginx1.31.11-go1.27.5-chroot` | the chroot controller variant (optional, same arch-suffix scheme) |
 | `nginx-base-1.31.11` | the NGINX base image (only needed in the registry for a concurrent multi-platform build) |
 
 Build and push one arch-suffixed tag per architecture, then join them into the unsuffixed manifest-list tag
@@ -115,7 +144,7 @@ run one architecture, pushing just that arch-suffixed tag and deploying it direc
 Do not reuse the repo's own `TAG` file value. It still reads `v1.15.0` while the tree is the v1.15.1 release
 commit (the chart's `appVersion` is `1.15.1`), so an unqualified `v1.15.0` would understate what you built.
 Encode the controller release and every pinned component that moves independently of it — currently the
-nginx core and the Go toolchain, as above. The `-go1.26.12` segment exists because the Go-only rebuild shares
+nginx core and the Go toolchain, as above. The `-go<version>` segment exists because a Go-only rebuild shares
 its nginx core with `v1.15.1-nginx1.31.11`; republishing that tag with different contents would be served
 stale to every node that already cached it under `imagePullPolicy: IfNotPresent`.
 
@@ -135,9 +164,9 @@ Appendix B.
 
 ```bash
 export HUB_REPO=continuousfuckup/ingress-nginx-patch
-export IMG_TAG=v1.15.1-nginx1.31.11-go1.26.12
+export IMG_TAG=v1.15.1-nginx1.31.11-go1.27.5
 export TARGET_ARCH=amd64                       # must match your nodes
-export BASE_LOCAL=nginx-base:1.31.11-${TARGET_ARCH}
+export BASE_LOCAL=nginx-base:v2.3.2-${TARGET_ARCH}
 ```
 
 `${IMG_TAG}` stays architecture-free; the arch suffix is added when tagging and pushing, so the same
@@ -378,7 +407,7 @@ Rebuild following Steps 1-4 with `TARGET_ARCH=amd64`, **and publish it under a n
 
 ```bash
 export TARGET_ARCH=amd64
-export BASE_LOCAL=nginx-base:1.31.11-${TARGET_ARCH}
+export BASE_LOCAL=nginx-base:v2.3.2-${TARGET_ARCH}
 export IMG_TAG=v1.15.1-nginx1.31.11-amd64
 ```
 
@@ -462,7 +491,40 @@ carry the placeholder hash `abc123` and `ssdeep` is cloned unpinned from its def
 
 ## Appendix A — what was verified for this build
 
-### Go 1.26.12 rebuild (current pin)
+### Go 1.27.5 rebuild (current pin)
+
+Same NGINX core and same Lua stack as the entries below. BuildKit kept the `build.sh` layer across the base
+rebuild, so the NGINX binary, OpenResty and every Lua module are byte-identical to the `v2.3.1` base — only
+the runtime `apk` layer changed, which is where `patch` was dropped. That is why the Lua gates were not
+repeated: there is nothing new for them to exercise.
+
+| Gate | Result |
+| --- | --- |
+| Base image, both arches | rebuild clean; `nginx/1.31.11` on both; `patch` confirmed absent (`command -v patch` → nothing, `apk list --installed` → 0 matches) |
+| Controller + chroot | all four images build on the rebuilt `nginx-base:v2.3.2-*` bases |
+| Binary architecture | all five binaries per image (`dumb-init`, `nginx-ingress-controller`, `dbg`, `wait-shutdown`, `nginx`) verified correct arch, incl. the `/chroot/...` path |
+| Reported versions | `v1.15.1-nginx1.31.11-go1.27.5` / `nginx/1.31.11`, and `Repository:` now reports this fork rather than `kubernetes/ingress-nginx` |
+| Embedded toolchain | `go version` on the shipped binary reports `go1.27.5` |
+| **trivy 0.77.0** | **0 findings** on all four images |
+| **Docker Scout** | **5 findings, zero fixable** — identical on amd64 and arm64; down from 8 on `-go1.26.12`. See *Scanner coverage* above |
+| **e2e (full, arm64)** | **451 specs, 0 failures, 0 errors, 2 skipped, 1h26m51s** at `E2E_NODES=3` against `nginx-base:v2.3.2-arm64` |
+| Lua unit tests | not re-run — Lua stack byte-identical to the previous base (see above) |
+| e2e (amd64) | **not run** — same source and module graph; verified structurally only |
+
+Published to `docker.io/continuousfuckup/ingress-nginx-patch`:
+
+| Tag | Registry digest |
+| --- | --- |
+| `v1.15.1-nginx1.31.11-go1.27.5` (manifest list) | `sha256:72ff3e6dda006bd057e10deffc5ec2349e08c1990c844e578c1b83ebd80961b3` |
+| `v1.15.1-nginx1.31.11-go1.27.5-chroot` (manifest list) | `sha256:3ef2a00819e95e5f3e7ccf07c6d197f50864bdc51a6a8ef7d1ca25456af2017d` |
+| `v1.15.1-nginx1.31.11-go1.27.5-amd64` | `sha256:81eb7ab375cd53e889622627efd118cef3609f4ce4211f795353cf471f8cdec1` |
+| `v1.15.1-nginx1.31.11-go1.27.5-arm64` | `sha256:7a8779105b533735adb83ab87ff94eaec9a3bc415a23789fee588a5f45ee0db7` |
+| `v1.15.1-nginx1.31.11-go1.27.5-chroot-amd64` | `sha256:9b2477fee702c4b5b8102d5c4d3ae75288429ad4fed3ee8b7c44431d5073f8a3` |
+| `v1.15.1-nginx1.31.11-go1.27.5-chroot-arm64` | `sha256:68d5bc924506c5be8165c7c92f54333732c6ce68c600ad2411ada2404a974bd8` |
+
+Both manifest lists confirmed to carry `linux/amd64` and `linux/arm64`.
+
+### Go 1.26.12 rebuild (superseded by the 1.27.5 build above)
 
 Same nginx core and same Lua stack as the 1.31.11 entry below — only `GOLANG_VERSION` and the Go module pins
 moved, so none of the nginx gates were repeated. The base images from that build
@@ -591,8 +653,8 @@ list that points at both. Peak memory is then the same as a single-arch build, a
 
 ```bash
 # 1. per-arch images, built sequentially (Steps 0-3 for each arch)
-#    -> continuousfuckup/ingress-nginx-patch:v1.15.1-nginx1.31.11-go1.26.12-amd64
-#    -> continuousfuckup/ingress-nginx-patch:v1.15.1-nginx1.31.11-go1.26.12-arm64
+#    -> continuousfuckup/ingress-nginx-patch:v1.15.1-nginx1.31.11-go1.27.5-amd64
+#    -> continuousfuckup/ingress-nginx-patch:v1.15.1-nginx1.31.11-go1.27.5-arm64
 
 # 2. push both arch-specific tags
 docker push ${HUB_REPO}:${IMG_TAG}-amd64
