@@ -815,7 +815,7 @@ _References:_
 
 Activates the cache for connections to upstream servers. The connections parameter sets the maximum number of idle
 keepalive connections to upstream servers that are preserved in the cache of each worker process. When this number is
-exceeded, the least recently used connections are closed.
+exceeded, the least recently used connections are closed. Setting this to `0` disables upstream keepalive.
 _**default:**_ 320
 
 _References:_

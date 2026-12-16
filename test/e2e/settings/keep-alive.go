@@ -94,5 +94,17 @@ var _ = framework.DescribeSetting("keep-alive keep-alive-requests", func() {
 				return match
 			})
 		})
+
+		ginkgo.It("should disable keep alive to upstream server when connections are set to zero", func() {
+			f.UpdateNginxConfigMapData("upstream-keepalive-connections", "0")
+
+			// Since NGINX 1.29.7 the "keepalive" directive is enabled by default,
+			// so the template has to emit "keepalive 0;" to turn it off.
+			f.WaitForNginxConfiguration(func(server string) bool {
+				match, err := regexp.MatchString(`upstream\supstream_balancer\s\{[\s\S]*keepalive\s+0;`, server)
+				assert.Nil(ginkgo.GinkgoT(), err, "unexpected error matching the upstream keepalive connections")
+				return match
+			})
+		})
 	})
 })

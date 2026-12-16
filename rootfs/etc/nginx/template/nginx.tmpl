@@ -536,6 +536,10 @@ http {
         keepalive_time {{ $cfg.UpstreamKeepaliveTime }};
         keepalive_timeout  {{ $cfg.UpstreamKeepaliveTimeout }}s;
         keepalive_requests {{ $cfg.UpstreamKeepaliveRequests }};
+        {{ else }}
+        # Since NGINX 1.29.7 the "keepalive" directive is enabled by default, so
+        # upstream-keepalive-connections: 0 has to disable it explicitly.
+        keepalive 0;
         {{ end }}
     }
 
