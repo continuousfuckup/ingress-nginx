@@ -1,12 +1,18 @@
-# Building and deploying the patched controller (`mandraenke/ingress-nginx-patch`)
+# Building and deploying the patched controller (`continuousfuckup/ingress-nginx-patch`)
 
 This fork rebases the NGINX base image onto **nginx 1.31.11** (upstream ingress-nginx ships 1.27.1) and
 publishes the resulting controller image to a single Docker Hub repository,
-`docker.io/mandraenke/ingress-nginx-patch`.
+`docker.io/continuousfuckup/ingress-nginx-patch`.
 
 Upstream ingress-nginx is [retired](https://www.kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/) and
 will never publish this combination, so these images — and the CVE patching that follows them — are
 self-maintained.
+
+| | |
+| --- | --- |
+| Source | <https://github.com/continuousfuckup/ingress-nginx>, branch `nginx-1.31.11-go1.26.12` (forked from `kubernetes/ingress-nginx` at the v1.15.1 release commit `dbb11b92d`) |
+| Images | `docker.io/continuousfuckup/ingress-nginx-patch` |
+| Deployable tag | `v1.15.1-nginx1.31.11-go1.26.12` (manifest list, amd64 + arm64) |
 
 ### Security content of the current core
 
@@ -83,7 +89,7 @@ that needs its own `make lua-test` and e2e run.
 ## Prerequisites
 
 - Docker with buildx
-- `docker login` as the owner of `mandraenke/ingress-nginx-patch`
+- `docker login` as the owner of `continuousfuckup/ingress-nginx-patch`
 - Go toolchain only if you build outside the provided containers (the `make` targets run in Docker)
 - ~20-60 minutes for the base image build; it compiles nginx, LuaJIT, ModSecurity, opentelemetry-cpp and brotli
 - **Memory:** ~8 GiB available to Docker is enough for one architecture at a time. It is *not* enough to
@@ -128,7 +134,7 @@ amd64 host or CI is considerably faster. A mixed-architecture cluster needs the 
 Appendix B.
 
 ```bash
-export HUB_REPO=mandraenke/ingress-nginx-patch
+export HUB_REPO=continuousfuckup/ingress-nginx-patch
 export IMG_TAG=v1.15.1-nginx1.31.11-go1.26.12
 export TARGET_ARCH=amd64                       # must match your nodes
 export BASE_LOCAL=nginx-base:1.31.11-${TARGET_ARCH}
@@ -169,7 +175,7 @@ docker run --rm ${BASE_LOCAL} nginx -V 2>&1 | head -3
 ## Step 2 — build the controller image under your repo name
 
 `make image` hardcodes its tag as `$(REGISTRY)/controller:$(TAG)` (`Makefile:81`), which cannot produce
-`mandraenke/ingress-nginx-patch:…`. Compile the binaries with `make`, then run `docker build` yourself:
+`continuousfuckup/ingress-nginx-patch:…`. Compile the binaries with `make`, then run `docker build` yourself:
 
 ```bash
 # compiles nginx-ingress-controller, dbg and wait-shutdown into rootfs/bin/${TARGET_ARCH}/
@@ -252,7 +258,7 @@ Create `fork-values.yaml`:
 controller:
   image:
     # setting `repository` replaces registry + image entirely
-    repository: mandraenke/ingress-nginx-patch
+    repository: continuousfuckup/ingress-nginx-patch
     # the manifest-list tag if you published one (Appendix B),
     # otherwise the arch-suffixed tag, e.g. v1.15.1-nginx1.31.11-amd64
     tag: v1.15.1-nginx1.31.11
@@ -490,17 +496,18 @@ Two notes for whoever repeats this run:
   `NGINXWithConfigDeployment` fixture — so it is pulled at test time and counts against the same 90s
   `WaitForEndpoints` budget.
 
-Built locally, **not pushed**:
+Published to `docker.io/continuousfuckup/ingress-nginx-patch`:
 
-| Tag | Local image ID |
+| Tag | Registry digest |
 | --- | --- |
-| `v1.15.1-nginx1.31.11-go1.26.12-amd64` | `sha256:257dc693fc7024880d8cfd3f33962b575fe0f57853f2cb27c61e36459bdb58b3` |
-| `v1.15.1-nginx1.31.11-go1.26.12-arm64` | `sha256:26b3b229cd439239697670ca81ca88463aa99aa7dd1e16a9fb2d25a4c4a4e9eb` |
-| `v1.15.1-nginx1.31.11-go1.26.12-chroot-amd64` | `sha256:15a9f079ab28ce5f7583868728f9d7b47df5070106693b0fd660608f5e8a09ca` |
-| `v1.15.1-nginx1.31.11-go1.26.12-chroot-arm64` | `sha256:bfb446c71e683627d930fa58ccebb96191c8a4bbf9507795c5e2b32ae42ee27a` |
+| `v1.15.1-nginx1.31.11-go1.26.12` (manifest list) | `sha256:d483359d4427bc7dc1925c20ea02f3d26c5ffcead81e516709e0419434fa4caf` |
+| `v1.15.1-nginx1.31.11-go1.26.12-chroot` (manifest list) | `sha256:17ee18ad21fd8e806e673372d6a5b41f69a413ad4557127828eab2d6efdb8ec9` |
+| `v1.15.1-nginx1.31.11-go1.26.12-amd64` | `sha256:3a8c2eec62b481eb41596228696ab6ca4b1a147f08e611d87899dc2673deaf6b` |
+| `v1.15.1-nginx1.31.11-go1.26.12-arm64` | `sha256:71e65c8381545296fe8524d05cd8b1ff06cdaa35a02f48cfaac8bb1095b79c6e` |
+| `v1.15.1-nginx1.31.11-go1.26.12-chroot-amd64` | `sha256:8f8dbfced7a288590a39d499e561fa73d4501a8bd796f19937d08c58d2cbeff2` |
+| `v1.15.1-nginx1.31.11-go1.26.12-chroot-arm64` | `sha256:bb434e02f7950201bc159716fee2ad9ef6e24cab397c097043d159ed9365e960` |
 
-These are local image IDs, not registry digests; the manifest-list digests only exist once the arch tags are
-pushed (Appendix B).
+Both manifest lists were confirmed to carry `linux/amd64` and `linux/arm64`.
 
 ### nginx 1.31.11 (the core these images still carry)
 
@@ -523,7 +530,8 @@ The full suite takes ~86 minutes at `E2E_NODES=3`, which exceeds the hardcoded `
 `test/e2e-image/e2e.sh:35`. It was run with that raised to 150m and then reverted. Raise it again for any
 future full run, or the suite dies at the 75-minute mark having passed everything.
 
-Published artifacts:
+Published artifacts — note these predate the move to `continuousfuckup` and live under the older
+`docker.io/mandraenke/ingress-nginx-patch` repository:
 
 | Tag | Digest |
 | --- | --- |
@@ -583,8 +591,8 @@ list that points at both. Peak memory is then the same as a single-arch build, a
 
 ```bash
 # 1. per-arch images, built sequentially (Steps 0-3 for each arch)
-#    -> mandraenke/ingress-nginx-patch:v1.15.1-nginx1.31.11-amd64
-#    -> mandraenke/ingress-nginx-patch:v1.15.1-nginx1.31.11-arm64
+#    -> continuousfuckup/ingress-nginx-patch:v1.15.1-nginx1.31.11-go1.26.12-amd64
+#    -> continuousfuckup/ingress-nginx-patch:v1.15.1-nginx1.31.11-go1.26.12-arm64
 
 # 2. push both arch-specific tags
 docker push ${HUB_REPO}:${IMG_TAG}-amd64
