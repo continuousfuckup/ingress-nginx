@@ -1,133 +1,227 @@
-# Ingress NGINX Retirement
+# ingress-nginx-patch — a CVE-patched fork of ingress-nginx
 
-## Retiring
+> ### ⚠️ Read this first
+>
+> **This is a personal project. It is not connected to the Kubernetes project, to SIG Network, or to the
+> upstream `kubernetes/ingress-nginx` maintainers in any way.** Nobody upstream has reviewed, endorsed or
+> approved it, and no issue you have with these images is theirs to answer.
+>
+> **There is no warranty of any kind, and no support.** These images are built when the author needs them,
+> for the author's own clusters. There is no release schedule, no security-response SLA, no guarantee that
+> the next CVE will ever be patched, and no promise that any given tag will keep existing. If you deploy
+> this, you own the outcome. Test it yourself before it touches anything you care about.
+>
+> Inherited from upstream and still true: **do not use ingress-nginx in multi-tenant production clusters.**
+> The threat model assumes anyone who can create an Ingress object is a cluster administrator.
 
-[What You Need to Know about Ingress NGINX Retirement](https://www.kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/):
+## Why this fork exists
 
-* Best-effort maintenance will continue until March 2026.
-* Afterward, there will be no further releases, no bugfixes, and no updates to resolve any security vulnerabilities that may be discovered.
-* Existing deployments of Ingress NGINX will not be broken.
-  * Existing project artifacts such as Helm charts and container images will remain available.
+Upstream ingress-nginx is [retired](https://www.kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/).
+Best-effort maintenance runs until March 2026, after which there will be no further releases and **no fixes
+for security vulnerabilities discovered after that point**. The published images will stay available, but
+they will not be rebuilt, so their CVE count only grows.
 
-# Ingress NGINX Controller
+The last upstream controller, v1.15.1, ships an NGINX core from the 1.27.1 branch and a Go 1.26.1 toolchain.
+Scanning it turns up a large and growing pile of findings in both. This fork does the only two things that
+actually clear them: it rebases the NGINX core and it rebuilds the Go binaries on a current toolchain with
+current dependencies.
 
-[![CII Best Practices](https://bestpractices.coreinfrastructure.org/projects/5691/badge)](https://bestpractices.coreinfrastructure.org/projects/5691)
-[![Go Report Card](https://goreportcard.com/badge/github.com/kubernetes/ingress-nginx)](https://goreportcard.com/report/github.com/kubernetes/ingress-nginx)
-[![GitHub license](https://img.shields.io/github/license/kubernetes/ingress-nginx.svg)](https://github.com/kubernetes/ingress-nginx/blob/main/LICENSE)
-[![GitHub stars](https://img.shields.io/github/stars/kubernetes/ingress-nginx.svg)](https://github.com/kubernetes/ingress-nginx/stargazers)
+**No features are added and no behaviour is changed beyond what the version bumps themselves bring.** The Go
+controller source is upstream's. The one deliberate template change exists only to preserve the documented
+meaning of a ConfigMap setting that an NGINX default flip would otherwise have inverted.
 
-## Overview
+## Current status
 
-ingress-nginx was an Ingress controller for Kubernetes using [NGINX](https://www.nginx.org/) as a reverse proxy and load
-balancer.
+| | |
+| --- | --- |
+| Based on | upstream `kubernetes/ingress-nginx` v1.15.1 (commit `dbb11b92d`) |
+| NGINX core | **1.31.11** (upstream ships 1.27.1) |
+| Go toolchain | **1.26.12** (upstream ships 1.26.1) |
+| CVE scan | **0 findings** — trivy 0.77.0, OS packages and all Go binaries, on every published image |
+| e2e | full suite passes on arm64: 451 specs, 0 failures, 0 errors, 2 skipped, 0 flakes |
+| Source branch | [`nginx-1.31.11-go1.26.12`](https://github.com/continuousfuckup/ingress-nginx/tree/nginx-1.31.11-go1.26.12) |
 
-[Learn more about Ingress on the Kubernetes documentation site](https://kubernetes.io/docs/concepts/services-networking/ingress/).
+### What that cleared
 
-## Usage warnings
+Moving the core from 1.27.1 to 1.31.11 picks up four branches of NGINX fixes. The CVEs closed by 1.31.10 and
+1.31.11 alone that are reachable from an ingress-nginx configuration:
 
-If you are not already using ingress-nginx, you should not be deploying it as it is [not being developed](#retiring). Instead you should identify a [Gateway API](https://gateway-api.sigs.k8s.io/guides/) implementation and use it.
+| CVE | Issue |
+| --- | --- |
+| CVE-2026-137663 | use-after-free when a subrequest is created while discarding the request body |
+| CVE-2026-141128 | segfault under TLSv1.3 when a connection goes keepalive with a pending write |
+| CVE-2026-141132 | buffer overflow with `underscores_in_headers` when proxying to FastCGI/SCGI/uwsgi |
+| CVE-2026-141133 | uninitialized worker memory disclosed via `$document_root` |
+| CVE-2026-141135 | use-after-free with HTTP/3 plus OCSP stapling or `ssl_ocsp` |
+| CVE-2026-132779 | excessive CPU usage via `ssl_early_data` |
 
-Do not use in multi-tenant Kubernetes production installations. This project assumes that users that can create Ingress objects are administrators of the cluster. See the [FAQ](https://kubernetes.github.io/ingress-nginx/faq/#faq) for more.
+That rebase also cleared every OS-package finding, which left the three Go binaries
+(`nginx-ingress-controller`, `dbg`, `wait-shutdown`) as the only remaining source of CVEs — 166 findings:
+48 distinct `stdlib` CVEs counted once per binary, plus 22 module CVEs. Clearing those took:
 
-## Troubleshooting
+| Component | Upstream v1.15.1 | Here |
+| --- | --- | --- |
+| Go toolchain (`stdlib`) | 1.26.1 | 1.26.12 |
+| `golang.org/x/net` | 0.52.0 | 0.65.0 |
+| `golang.org/x/text` | 0.35.0 | 0.45.0 |
+| `golang.org/x/sys` | 0.42.0 | 0.51.0 |
+| `go-openapi/swag` (+11 submodules) | 0.25.5 | 0.30.1 |
+| `go.opentelemetry.io/otel`, `otel/trace` | 1.42.0 | 1.48.0 |
 
-If you encounter issues, review the [troubleshooting docs](docs/troubleshooting.md),
-[search for an issue](https://github.com/kubernetes/ingress-nginx/issues), or talk to us on the
-[#ingress-nginx-users channel](https://kubernetes.slack.com/messages/ingress-nginx-users) on the Kubernetes Slack server.
+A clean scan is a statement about *today's* vulnerability database, not about the code. It will rot. Check it
+yourself before you deploy:
 
-## Changelog
+```bash
+trivy image continuousfuckup/ingress-nginx-patch:v1.15.1-nginx1.31.11-go1.26.12
+```
 
-See [the list of releases](https://github.com/kubernetes/ingress-nginx/releases) for all changes.
-For detailed changes for each release, please check the [changelog-$version.md](./changelog) file for the release version.
-For detailed changes on the `ingress-nginx` helm chart, please check the changelog folder for a specific version.
-[CHANGELOG-$current-version.md](./charts/ingress-nginx/changelog) file.
+## Images
 
-### Supported Versions table
+Published to **[`docker.io/continuousfuckup/ingress-nginx-patch`](https://hub.docker.com/r/continuousfuckup/ingress-nginx-patch)**.
+One repository holds everything, separated by tag.
 
-Supported versions for the ingress-nginx project mean that we have completed E2E tests, and they are passing for
-the versions listed. Ingress-Nginx versions **may** work on older versions, but the project does not make that guarantee.
+| Tag | Contents | Digest |
+| --- | --- | --- |
+| `v1.15.1-nginx1.31.11-go1.26.12` | **manifest list — deploy this one** | `sha256:d483359d4427bc7dc1925c20ea02f3d26c5ffcead81e516709e0419434fa4caf` |
+| `v1.15.1-nginx1.31.11-go1.26.12-chroot` | manifest list, chroot variant | `sha256:17ee18ad21fd8e806e673372d6a5b41f69a413ad4557127828eab2d6efdb8ec9` |
+| `v1.15.1-nginx1.31.11-go1.26.12-amd64` | controller, x86-64 | `sha256:3a8c2eec62b481eb41596228696ab6ca4b1a147f08e611d87899dc2673deaf6b` |
+| `v1.15.1-nginx1.31.11-go1.26.12-arm64` | controller, arm64 | `sha256:71e65c8381545296fe8524d05cd8b1ff06cdaa35a02f48cfaac8bb1095b79c6e` |
+| `v1.15.1-nginx1.31.11-go1.26.12-chroot-amd64` | chroot controller, x86-64 | `sha256:8f8dbfced7a288590a39d499e561fa73d4501a8bd796f19937d08c58d2cbeff2` |
+| `v1.15.1-nginx1.31.11-go1.26.12-chroot-arm64` | chroot controller, arm64 | `sha256:bb434e02f7950201bc159716fee2ad9ef6e24cab397c097043d159ed9365e960` |
 
-| Supported | Ingress-NGINX version | k8s supported version         | Alpine Version | Nginx Version | Helm Chart Version |
-| :-------: | --------------------- | ----------------------------- | -------------- | ------------- | ------------------ |
-|    🔄     | **v1.15.1**           | 1.35, 1.34, 1.33, 1.32, 1.31  | 3.23.3         | 1.27.1        | 4.15.1             |
-|    🔄     | **v1.15.0**           | 1.35, 1.34, 1.33, 1.32, 1.31  | 3.23.3         | 1.27.1        | 4.15.0             |
-|    🔄     | **v1.14.5**           | 1.34, 1.33, 1.32, 1.31, 1.30  | 3.23.3         | 1.27.1        | 4.14.5             |
-|    🔄     | **v1.14.4**           | 1.34, 1.33, 1.32, 1.31, 1.30  | 3.23.3         | 1.27.1        | 4.14.4             |
-|    🔄     | **v1.14.3**           | 1.34, 1.33, 1.32, 1.31, 1.30  | 3.23.2         | 1.27.1        | 4.14.3             |
-|    🔄     | **v1.14.2**           | 1.34, 1.33, 1.32, 1.31, 1.30  | 3.23.2         | 1.27.1        | 4.14.2             |
-|    🔄     | **v1.14.1**           | 1.34, 1.33, 1.32, 1.31, 1.30  | 3.22.2         | 1.27.1        | 4.14.1             |
-|    🔄     | **v1.14.0**           | 1.34, 1.33, 1.32, 1.31, 1.30  | 3.22.2         | 1.27.1        | 4.14.0             |
-|    🔄     | **v1.13.9**           | 1.33, 1.32, 1.31, 1.30, 1.29  | 3.23.3         | 1.27.1        | 4.13.9             |
-|    🔄     | **v1.13.8**           | 1.33, 1.32, 1.31, 1.30, 1.29  | 3.23.3         | 1.27.1        | 4.13.8             |
-|    🔄     | **v1.13.7**           | 1.33, 1.32, 1.31, 1.30, 1.29  | 3.23.2         | 1.27.1        | 4.13.7             |
-|    🔄     | **v1.13.6**           | 1.33, 1.32, 1.31, 1.30, 1.29  | 3.23.2         | 1.27.1        | 4.13.6             |
-|    🔄     | **v1.13.5**           | 1.33, 1.32, 1.31, 1.30, 1.29  | 3.22.2         | 1.27.1        | 4.13.5             |
-|    🔄     | **v1.13.4**           | 1.33, 1.32, 1.31, 1.30, 1.29  | 3.22.2         | 1.27.1        | 4.13.4             |
-|    🔄     | **v1.13.3**           | 1.33, 1.32, 1.31, 1.30, 1.29  | 3.22.1         | 1.27.1        | 4.13.3             |
-|    🔄     | **v1.13.2**           | 1.33, 1.32, 1.31, 1.30, 1.29  | 3.22.1         | 1.27.1        | 4.13.2             |
-|    🔄     | **v1.13.1**           | 1.33, 1.32, 1.31, 1.30, 1.29  | 3.22.1         | 1.27.1        | 4.13.1             |
-|    🔄     | **v1.13.0**           | 1.33, 1.32, 1.31, 1.30, 1.29  | 3.22.0         | 1.27.1        | 4.13.0             |
-|           | v1.12.8               | 1.32, 1.31, 1.30, 1.29, 1.28  | 3.22.2         | 1.25.5        | 4.12.8             |
-|           | v1.12.7               | 1.32, 1.31, 1.30, 1.29, 1.28  | 3.22.1         | 1.25.5        | 4.12.7             |
-|           | v1.12.6               | 1.32, 1.31, 1.30, 1.29, 1.28  | 3.22.1         | 1.25.5        | 4.12.6             |
-|           | v1.12.5               | 1.32, 1.31, 1.30, 1.29, 1.28  | 3.22.1         | 1.25.5        | 4.12.5             |
-|           | v1.12.4               | 1.32, 1.31, 1.30, 1.29, 1.28  | 3.22.0         | 1.25.5        | 4.12.4             |
-|           | v1.12.3               | 1.32, 1.31, 1.30, 1.29, 1.28  | 3.21.3         | 1.25.5        | 4.12.3             |
-|           | v1.12.2               | 1.32, 1.31, 1.30, 1.29, 1.28  | 3.21.3         | 1.25.5        | 4.12.2             |
-|           | v1.12.1               | 1.32, 1.31, 1.30, 1.29, 1.28  | 3.21.3         | 1.25.5        | 4.12.1             |
-|           | v1.12.0               | 1.32, 1.31, 1.30, 1.29, 1.28  | 3.21.0         | 1.25.5        | 4.12.0             |
-|           | v1.12.0-beta.0        | 1.32, 1.31, 1.30, 1.29, 1.28  | 3.20.3         | 1.25.5        | 4.12.0-beta.0      |
-|           | v1.11.8               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.22.0         | 1.25.5        | 4.11.8             |
-|           | v1.11.7               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.21.3         | 1.25.5        | 4.11.7             |
-|           | v1.11.6               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.21.3         | 1.25.5        | 4.11.6             |
-|           | v1.11.5               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.21.3         | 1.25.5        | 4.11.5             |
-|           | v1.11.4               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.21.0         | 1.25.5        | 4.11.4             |
-|           | v1.11.3               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.20.3         | 1.25.5        | 4.11.3             |
-|           | v1.11.2               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.20.0         | 1.25.5        | 4.11.2             |
-|           | v1.11.1               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.20.0         | 1.25.5        | 4.11.1             |
-|           | v1.11.0               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.20.0         | 1.25.5        | 4.11.0             |
-|           | v1.10.6               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.21.0         | 1.25.5        | 4.10.6             |
-|           | v1.10.5               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.20.3         | 1.25.5        | 4.10.5             |
-|           | v1.10.4               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.20.0         | 1.25.5        | 4.10.4             |
-|           | v1.10.3               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.20.0         | 1.25.5        | 4.10.3             |
-|           | v1.10.2               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.20.0         | 1.25.5        | 4.10.2             |
-|           | v1.10.1               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.19.1         | 1.25.3        | 4.10.1             |
-|           | v1.10.0               | 1.29, 1.28, 1.27, 1.26        | 3.19.1         | 1.25.3        | 4.10.0             |
-|           | v1.9.6                | 1.29, 1.28, 1.27, 1.26, 1.25  | 3.19.0         | 1.21.6        | 4.9.1              |
-|           | v1.9.5                | 1.28, 1.27, 1.26, 1.25        | 3.18.4         | 1.21.6        | 4.9.0              |
-|           | v1.9.4                | 1.28, 1.27, 1.26, 1.25        | 3.18.4         | 1.21.6        | 4.8.3              |
-|           | v1.9.3                | 1.28, 1.27, 1.26, 1.25        | 3.18.4         | 1.21.6        | 4.8.*              |
-|           | v1.9.1                | 1.28, 1.27, 1.26, 1.25        | 3.18.4         | 1.21.6        | 4.8.*              |
-|           | v1.9.0                | 1.28, 1.27, 1.26, 1.25        | 3.18.2         | 1.21.6        | 4.8.*              |
-|           | v1.8.4                | 1.27, 1.26, 1.25, 1.24        | 3.18.2         | 1.21.6        | 4.7.*              |
-|           | v1.7.1                | 1.27, 1.26, 1.25, 1.24        | 3.17.2         | 1.21.6        | 4.6.*              |
-|           | v1.6.4                | 1.26, 1.25, 1.24, 1.23        | 3.17.0         | 1.21.6        | 4.5.*              |
-|           | v1.5.1                | 1.25, 1.24, 1.23              | 3.16.2         | 1.21.6        | 4.4.*              |
-|           | v1.4.0                | 1.25, 1.24, 1.23, 1.22        | 3.16.2         | 1.19.10†      | 4.3.0              |
-|           | v1.3.1                | 1.24, 1.23, 1.22, 1.21, 1.20  | 3.16.2         | 1.19.10†      | 4.2.5              |
+The tag encodes the upstream controller release, the NGINX core and the Go toolchain, because all three move
+independently. Tags are never republished with different contents: the chart defaults to
+`imagePullPolicy: IfNotPresent`, so a reused tag would be served stale from the node cache forever.
 
-See [Updating NGINX-Ingress to use the stable Ingress API (July 26, 2021)](https://kubernetes.io/blog/2021/07/26/update-with-ingress-nginx/)
-to upgrade to the stable Ingress API before upgrading to Kubernetes 1.22.
+Pin the digest in production. The tag is a convenience; the digest is the artifact.
 
-## Get Involved
+## Using them
 
-Thanks for taking the time to join our community and start contributing!
+These are drop-in replacements for the upstream controller image. The upstream Helm chart, CRDs, RBAC and
+ConfigMap keys are unchanged — only the image reference differs.
 
-- This project adheres to the [Kubernetes Community Code of Conduct](https://git.k8s.io/community/code-of-conduct.md).
-  By participating in this project, you agree to abide by its terms.
-- **Contributing**: Documentation contributions are welcome.
+### The one thing that will silently defeat you
 
-  - Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for information about the workflow that we
-    expect and instructions on the developer certificate of origin that we require.
-  - Join our Kubernetes Slack channel for developer discussion : [#ingress-nginx-dev](https://kubernetes.slack.com/archives/C021E147ZA4).
-  - Submit GitHub issues for documentation problems.
-    - Please make sure to read the [Issue Reporting Checklist](https://github.com/kubernetes/ingress-nginx/blob/main/CONTRIBUTING.md#issue-reporting-guidelines) before opening an issue. Issues not conforming to the guidelines **may be closed immediately**.
+The chart composes the image reference as `{{ repository }}:{{ tag }}{{ imageDigest }}`, and it ships a
+pinned `controller.image.digest`. The digest is appended **after** your tag, so if you set only `tag`,
+Kubernetes resolves the pinned digest and quietly pulls **upstream v1.15.1** instead of this build. `digest`
+must be nulled.
 
-- **Support**:
+### Values
 
-  - Join the [#ingress-nginx-users](https://kubernetes.slack.com/messages/CANQGM8BA/) channel inside the [Kubernetes Slack](http://slack.kubernetes.io/) to ask questions or get support from the maintainers and other users.
-  - The [GitHub issues](https://github.com/kubernetes/ingress-nginx/issues) in the repository are **exclusively** for bug reports and feature requests.
+```yaml
+controller:
+  image:
+    # setting `repository` replaces registry + image entirely
+    repository: continuousfuckup/ingress-nginx-patch
+    tag: v1.15.1-nginx1.31.11-go1.26.12
+    digest: null          # REQUIRED — see above
+    digestChroot: null
+    pullPolicy: IfNotPresent
+```
+
+```bash
+helm upgrade <release> ingress-nginx/ingress-nginx -n <namespace> -f fork-values.yaml
+```
+
+Prefer a values file over `--set … --reuse-values`; `--reuse-values` can silently drop values set by other
+means.
+
+Because `repository` short-circuits the chart's image helper, it also bypasses the automatic `-chroot`
+suffix. To run the chroot variant, set `controller.image.chroot: true` **and** point `repository`/`tag` at a
+`-chroot` tag. `controller.image.runAsUser: 101` / `runAsGroup: 82` still match this image; leave them alone.
+
+### Recommended: canary alongside your current controller
+
+This is a four-branch NGINX jump with real behaviour changes. Rather than replacing a running controller,
+install a second release with its own IngressClass and leader-election lock so the two do not fight:
+
+```bash
+helm install ingress-nginx-next ingress-nginx/ingress-nginx \
+  -n ingress-nginx-next --create-namespace \
+  -f fork-values.yaml \
+  --set controller.ingressClassResource.name=nginx-next \
+  --set controller.ingressClassResource.controllerValue=k8s.io/ingress-nginx-next \
+  --set controller.ingressClassResource.default=false \
+  --set controller.ingressClass=nginx-next \
+  --set controller.electionID=ingress-nginx-next-leader
+```
+
+Move one low-risk Ingress across with `ingressClassName: nginx-next`, watch it, then widen.
+
+### Verify what you actually got
+
+```bash
+# must report 1.31.11 — if it says 1.27.1, the digest override did not take effect
+kubectl -n <namespace> exec deploy/<release>-controller -- nginx -V 2>&1 | head -3
+
+# must report v1.15.1-nginx1.31.11-go1.26.12
+kubectl -n <namespace> exec deploy/<release>-controller -- /nginx-ingress-controller --version
+
+kubectl -n <namespace> get pods -l app.kubernetes.io/component=controller \
+  -o jsonpath='{.items[*].spec.containers[*].image}{"\n"}'
+```
+
+### Rollback
+
+Only the image changed, so rollback is immediate:
+
+```bash
+helm rollback <release> -n <namespace>
+```
+
+## Behaviour changes to watch
+
+These arrive with NGINX 1.29.x and are the real operational risk — not the build:
+
+1. **Host and port validation now follows RFC 3986** (1.29.4). Hostnames with underscores or unusual
+   authority forms that previously passed may now be rejected.
+2. **A bare LF as a chunked-body line terminator is now an error** (1.29.4). Affects non-conforming clients.
+3. **Upstream keepalive is enabled by default** (1.29.7), along with `proxy_http_version 1.1` and no
+   `Connection` header sent by default. This fork's template change preserves the documented meaning of
+   `upstream-keepalive-connections: 0` by emitting `keepalive 0;` explicitly — without it, setting that key
+   to zero would silently leave keepalive on.
+4. **TLS 1.3 certificate compression is disabled by default** (1.29.1).
+
+## What was actually verified
+
+Honest scope, so you can judge how much weight to put on it:
+
+| Gate | Result |
+| --- | --- |
+| Tarball authenticity | NGINX 1.31.11 PGP signature verified against nginx.org keys |
+| Patch correctness | patched tree diffed against the pristine upstream delta — byte-identical, no extra file touched |
+| CVE scan | 0 findings on all six published tags |
+| Go unit tests | pass, apart from two failures reproducible on unmodified upstream (a port race in the suite itself, and a missing linker in the pinned test-runner image) |
+| Lua unit tests | 184/184 |
+| **e2e, full suite** | **451 specs, 0 failures, 1h27m33s** — on **arm64 only** |
+| e2e, amd64 | **not run.** Same source, same module graph, correct architecture and reported versions verified structurally — but the amd64 image has never served a request in a test cluster |
+
+If you run amd64 in production, that last row is the gap you are accepting.
+
+## Building it yourself
+
+[`FORK_BUILD_DEPLOY.md`](FORK_BUILD_DEPLOY.md) is the full operational record: every divergence from upstream,
+the step-by-step build for both architectures, how to bump the NGINX core again, the memory limits that make
+a concurrent two-platform build fail, and troubleshooting for the failure modes actually hit along the way.
+
+Everything is reproducible from this tree — `make build`, then a plain `docker build` against a locally built
+NGINX base image. Nothing depends on the author's machine.
+
+## Contributing and support
+
+There is none. Issues and pull requests on this repository may be ignored indefinitely.
+
+**Do not report problems with these images to upstream `kubernetes/ingress-nginx`.** They did not build them
+and cannot help. If you think you have found a bug in ingress-nginx itself rather than in this rebase,
+reproduce it on an upstream image first.
+
+For the controller's own documentation — annotations, ConfigMap keys, Ingress semantics — use the
+[upstream docs](https://kubernetes.github.io/ingress-nginx/). They still apply; this fork changes no API.
 
 ## License
 
-[Apache License 2.0](https://github.com/kubernetes/ingress-nginx/blob/main/LICENSE)
+Apache License 2.0, inherited from upstream `kubernetes/ingress-nginx`. See [LICENSE](LICENSE).
+
+NGINX, OpenResty, LuaJIT, ModSecurity and the other components compiled into the base image carry their own
+licenses.
