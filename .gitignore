@@ -62,6 +62,15 @@ tmp/
 test/junitreports/
 tests/__snapshot__
 
-# Fork: SSH keys for the continuousfuckup/ingress-nginx remote — never commit these
+# Fork: credentials must not live in this tree at all. The SSH key for the origin
+# remote belongs in ~/.ssh/id_github_continuousfuckup and is wired up per-repo via
+# core.sshCommand, so nothing here should ever match. These patterns are only a
+# backstop in case a key is copied back in; .gitignore protects the index, not the
+# filesystem, so a tarball of this directory would still carry anything present.
+# Deliberately not *.pem — rootfs/etc/nginx/lua/test/fixtures/*.pem are real fixtures.
 id_continousfuckup
 id_continousfuckup.pub
+id_github_*
+id_rsa*
+id_ed25519*
+*.ppk

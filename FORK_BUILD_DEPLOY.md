@@ -125,6 +125,37 @@ that needs its own `make lua-test` and e2e run.
   build two architectures in a single `--platform a,b` invocation — see Appendix B. `build.sh` parallelises
   to `nproc - 1` (`:279`, `:543`), so concurrent platform builds double an already memory-hungry compile.
 
+### Credentials and remotes
+
+**No credential belongs in this working tree.** The SSH key for the fork lives at
+`~/.ssh/id_github_continuousfuckup` (mode 600) and is bound to this repository alone:
+
+```bash
+git config core.sshCommand "ssh -i ~/.ssh/id_github_continuousfuckup -o IdentitiesOnly=yes"
+```
+
+`IdentitiesOnly=yes` matters — without it, ssh offers every key the agent holds and GitHub authenticates you
+as whichever one it accepts first, which on a machine with several GitHub identities is not necessarily this
+one. Scoping it with `core.sshCommand` rather than a global `~/.ssh/config` entry keeps the choice local to
+this clone.
+
+Remotes follow the standard fork layout, so a bare `git push` cannot aim at the upstream project:
+
+| Remote | URL | Purpose |
+| --- | --- | --- |
+| `origin` | `git@github.com:continuousfuckup/ingress-nginx.git` | this fork — push here |
+| `upstream` | `https://github.com/kubernetes/ingress-nginx.git` | fetch only; its push URL is deliberately set to an invalid placeholder |
+
+Docker Hub uses the credential already in Docker Desktop's store. To check *which* account is active without
+printing the secret:
+
+```bash
+echo "https://index.docker.io/v1/" | docker-credential-desktop get   # read only the Username field
+```
+
+Getting this wrong is not subtle but it is easy: pushing to a namespace the stored credential does not own
+fails with `denied: requested access to the resource is denied` only after every layer has been uploaded.
+
 ## Tag scheme
 
 One Docker Hub repository holds everything, separated by tag:
