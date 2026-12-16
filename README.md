@@ -177,11 +177,11 @@ One repository holds everything, separated by tag.
   toolchain affected by CVE-2026-97050 and a runtime `patch` package with two unfixed mediums, so leaving
   them pullable would have meant offering a knowingly vulnerable image. Anything pinned to one of those
   digests now fails to pull rather than quietly keeping an old image running.
-- The plain `-go1.27.5` tags (without `-alpine3.25`) are **still pullable but superseded**. They are built on
-  Alpine 3.23.3 and Docker Scout reports five findings against them, including CVE-2026-33186 at CVSS 9.1.
-  Nothing in that set is reachable in this image — see [the reachability
-  analysis](#the-reachability-analysis-kept-for-the-record) — but there is no reason to use them now that an
-  equivalent build with zero findings exists. **Move to `-alpine3.25`.**
+- The plain `-go1.27.5` tags (without `-alpine3.25`) have also been **deleted**. They were built on Alpine
+  3.23.3, against which Docker Scout reports five findings including CVE-2026-33186 at CVSS 9.1. None of
+  those is reachable in that image — see [the reachability
+  analysis](#the-reachability-analysis-kept-for-the-record) — but an equivalent build with zero findings now
+  exists, so there was no reason to keep serving them. **Use `-alpine3.25`.**
 
 The tag encodes the upstream controller release, the NGINX core, the Go toolchain and the base OS, because
 all four move independently. Tags are never republished with different contents: the chart defaults to
