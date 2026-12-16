@@ -12,7 +12,7 @@ self-maintained.
 | --- | --- |
 | Source | <https://github.com/continuousfuckup/ingress-nginx>, branch `nginx-1.31.11-go1.27.5` (forked from `kubernetes/ingress-nginx` at the v1.15.1 release commit `dbb11b92d`) |
 | Images | `docker.io/continuousfuckup/ingress-nginx-patch` |
-| Deployable tag | `v1.15.1-nginx1.31.11-go1.27.5` (manifest list, amd64 + arm64) |
+| Deployable tag | `v1.15.1-nginx1.31.11-go1.27.5-alpine3.25` (manifest list, amd64 + arm64) |
 
 ### Security content of the current core
 
@@ -66,10 +66,10 @@ the directive sets the language version, not a ceiling.
 
 **Use two scanners.** trivy and Docker Scout disagree about these images, and the disagreement is structural:
 
-| Scanner | On `-go1.27.5` | On upstream v1.15.1 |
-| --- | --- | --- |
-| trivy 0.77.0 | 0 findings | 461 (195 unique) |
-| Docker Scout | 5 findings, none fixable | affected by the same 5, plus everything trivy reports |
+| Scanner | On `-go1.27.5-alpine3.25` | On the earlier `-go1.27.5` | On upstream v1.15.1 |
+| --- | --- | --- | --- |
+| trivy 0.77.0 | **0 findings** | 0 findings | 461 (195 unique) |
+| Docker Scout | **0C 0H 0M 0L** | 5 findings, "none fixable" | affected by the same 5, plus everything trivy reports |
 
 Alpine's security database is **fix-based**: an advisory lands once a fixed package exists. trivy reads that
 database, so an acknowledged-but-unfixed Alpine vulnerability is invisible to it *by construction*. Scout
@@ -81,29 +81,47 @@ Go `stdlib`, affected `>=1.25.0, <1.27.5`) is **absent from OSV**, where trivy s
 Scout reported it. Had the toolchain stayed on the 1.26 branch — where no release fixes it — trivy would have
 kept reporting a clean image indefinitely.
 
-The five Scout findings that remain all read `Fixed version: not fixed` and are identical on both platforms.
-**Four of them name a component this image does not contain**, verified against the filesystem of the
-published arm64 image rather than inferred:
+### The "not fixed" trap, and how the last five were actually cleared
 
-| CVE | Package | Vulnerable component | Verified in image |
+Five Scout findings survived the Go 1.27.5 rebuild. All five read **`Fixed version: not fixed`**, and that
+field was read here as "no fix exists". **It does not mean that.** Alpine's secdb is per-branch, so the field
+means "not fixed *on the branch this image is built from*". Alpine 3.25 shipped a newer version of all five:
+
+| CVE | Package | Alpine 3.23.3 | Alpine 3.25.1 |
 | --- | --- | --- | --- |
-| `CVE-2026-33186` (CRITICAL 9.1) | `grpc` 1.76.0-r2 | gRPC-**Go** server routing; fixed grpc-go 1.79.3 | **absent** — ships gRPC C++ (`libgrpc++.so.1.76`); `strings` on the controller binary finds no `google.golang.org/grpc`; `go.mod` is already at 1.79.3; no gRPC server exists |
-| `CVE-2026-0994` (HIGH) | `protobuf` 31.1-r1 | **Python** protobuf `json_format.ParseDict()` | **absent** — no `python3`, no `google.protobuf` |
-| `CVE-2026-58055` (MEDIUM) | `nghttp2` 1.69.0-r0 | **nghttpx** proxy daemon | **absent** — only `libnghttp2.so.14` |
-| `CVE-2025-8732` (LOW) | `libxml2` 2.13.9-r2 | **`xmlcatalog`** CLI, local attack required | **absent** — library only |
-| `CVE-2025-60876` (MEDIUM 6.5) | `busybox` 1.37.0-r31 | BusyBox **wget** request-target CRLF injection | `/usr/bin/wget` **present**, but no caller in the controller, Lua or template layer |
+| `CVE-2026-33186` (CRITICAL 9.1) | `grpc` | 1.76.0-r2 | **1.85.4-r0** |
+| `CVE-2026-0994` (HIGH) | `protobuf` / `libprotobuf` | 31.1-r1 | **31.1-r4** |
+| `CVE-2025-60876` (MEDIUM 6.5) | `busybox` | 1.37.0-r31 | **1.38.0-r9** (arm64) / **r10** (amd64) |
+| `CVE-2026-58055` (MEDIUM) | `nghttp2-libs` | 1.69.0-r0 | **1.71.0-r0** |
+| `CVE-2025-8732` (LOW) | `libxml2` | 2.13.9-r2 | **2.13.9-r5** |
+
+Moving the base to `alpine:3.25.1` took all five out of range and brought both scanners to zero. The lesson
+for the next round: when a finding says "not fixed", check the *other* branches of the distro before writing
+it off, and check what your base is pinned to.
+
+#### The reachability analysis, kept for the record
+
+Before the 3.25 move, each of the five was checked against the published arm64 image's filesystem rather than
+inferred. Four named a component the image does not contain:
+
+| CVE | Vulnerable component | Verified in image |
+| --- | --- | --- |
+| `CVE-2026-33186` | gRPC-**Go** server routing (`:path` without a leading slash bypasses `grpc/authz`) | **absent** — ships gRPC C++ (`libgrpc++.so.1.76`); `strings` on the controller binary finds no `google.golang.org/grpc`; `go list -deps ./cmd/nginx` matches no grpc package; no gRPC server exists |
+| `CVE-2026-0994` | **Python** protobuf `json_format.ParseDict()` (PYSEC-2026-1805) | **absent** — no `python3`, no `google.protobuf` |
+| `CVE-2026-58055` | **nghttpx** proxy daemon | **absent** — only `libnghttp2.so.14` |
+| `CVE-2025-8732` | **`xmlcatalog`** CLI, local attack required | **absent** — library only |
+| `CVE-2025-60876` | BusyBox **wget** request-target CRLF injection | `/usr/bin/wget` **present**, but no caller in the controller, Lua or template layer |
 
 Scanners match advisories to packages largely by name and version range, and `grpc`, `protobuf` and `nghttp2`
 each name a family with several independent implementations — a Go advisory and an Alpine C++ package share
-a name but not a codebase. Re-run the check rather than trusting this table; the commands are one
-`docker run --rm --entrypoint sh <image> -c 'command -v …'` away.
+a name but not a codebase.
 
-Residual uncertainty, stated plainly: Alpine may have curated the `grpc` mapping for a reason not visible in
-the advisory. The advisory text is specific to gRPC-Go's routing and the Go `grpc/authz` package, but that is
-an assessment, not a vendor statement.
-
-Consequently, dropping the OpenTelemetry module — the only lever that would remove `grpc` and `protobuf` —
-would remove two findings and, on this analysis, no vulnerability. It has not been done.
+That analysis was correct as far as it went, and it is the right first response to a critical finding. But it
+was used here to argue the findings were *unfixable*, which they were not — they were one base branch away
+the whole time. **Reachability justifies not panicking; it never justifies not patching.** Note also the
+corollary: dropping the OpenTelemetry module was considered as the "only lever" against the `grpc` finding.
+It would have removed two findings and no vulnerability, and it would have been the wrong fix even if the
+findings had been real.
 
 ## What changed relative to upstream
 
@@ -115,10 +133,11 @@ would remove two findings and, on this analysis, no vulnerability. It has not be
 | Lua/OpenResty | component pins aligned to the OpenResty `1.31.8.1` matrix — `lua-nginx-module v0.10.32rc7`, `stream-lua v0.0.20rc3`, `lua-resty-core v0.1.35rc2`, `luajit2 v2.1-20261023`, and others |
 | `ngx_devel_kit` | source moved from `vision5` (stalled at v0.3.4) to the maintained `openresty` fork at v0.3.6 |
 | Template | `nginx.tmpl` now emits `keepalive 0;` when `upstream-keepalive-connections: 0`, because nginx 1.29.7 made upstream keepalive default-on |
-| Base image tag | `images/nginx/TAG` → `v2.3.2` |
+| Base OS | `alpine:3.23.3` → `alpine:3.25.1` in both stages of `images/nginx/rootfs/Dockerfile` and in `rootfs/Dockerfile-chroot:26`, to clear the last five Scout findings. `abseil-cpp-crc-cpu-detect` had to become `abseil-cpp-crc-internal`: abseil 2608 no longer builds `libabsl_crc_cpu_detect.so` at all, so the 3.23 package name does not exist in 3.25 and the runtime `apk add` fails outright without the swap |
+| Base image tag | `images/nginx/TAG` → `v2.3.3` |
 | Go toolchain | `GOLANG_VERSION` `1.26.1` → `1.27.5`, to clear 48 `stdlib` CVEs in the three shipped binaries plus `CVE-2026-97050`, which has no fix on the 1.26 branch |
-| Go builder image | `golang:${GOLANG_VERSION}-alpine3.23` → `-alpine3.25` (Makefile:113 and five `images/*/rootfs/Dockerfile`), because no `alpine3.23` tag is published for Go 1.26.12 or 1.27.5. Runtime bases stay `alpine:3.23.3` |
-| Go dependencies | `x/net` 0.52.0 → 0.65.0, `x/text` 0.35.0 → 0.45.0, `x/sys` 0.42.0 → 0.51.0, `go-openapi/swag` (12 submodules) 0.25.5 → 0.30.1, `otel`/`otel/trace` 1.42.0 → 1.48.0 |
+| Go builder image | `golang:${GOLANG_VERSION}-alpine3.23` → `-alpine3.25` (Makefile:113 and five `images/*/rootfs/Dockerfile`), because no `alpine3.23` tag is published for Go 1.26.12 or 1.27.5 |
+| Go dependencies | `x/net` 0.52.0 → 0.65.0, `x/text` 0.35.0 → 0.45.0, `x/sys` 0.42.0 → 0.51.0, `go-openapi/swag` (12 submodules) 0.25.5 → 0.30.1, `otel`/`otel/trace` 1.42.0 → 1.48.0, `google.golang.org/grpc` 1.79.3 → 1.86.0 (also in the separate module `images/go-grpc-greeter-server/rootfs/go.mod`) |
 | Runtime `patch` | removed from the runtime `apk add` in `images/nginx/rootfs/Dockerfile`. `build.sh:157` installs its own copy for the builder stage and applies the patches at `:430`; nothing in the controller, Lua or template layer shells out to `patch(1)` at runtime. Clears `CVE-2026-56288` and `CVE-2026-56289` |
 | Provenance labels | `org.opencontainers.image.{title,source,documentation,vendor}` in `rootfs/Dockerfile` and `rootfs/Dockerfile-chroot` repointed at this fork, and `REPO_INFO` passed explicitly at build time so `--version` stops reporting `kubernetes/ingress-nginx` as the source |
 
@@ -179,10 +198,10 @@ One Docker Hub repository holds everything, separated by tag:
 
 | Tag | Contents |
 | --- | --- |
-| `v1.15.1-nginx1.31.11-go1.27.5-amd64` | controller image, x86-64 |
-| `v1.15.1-nginx1.31.11-go1.27.5-arm64` | controller image, arm64 |
-| `v1.15.1-nginx1.31.11-go1.27.5` | manifest list pointing at both of the above — the tag you deploy |
-| `v1.15.1-nginx1.31.11-go1.27.5-chroot` | the chroot controller variant (optional, same arch-suffix scheme) |
+| `v1.15.1-nginx1.31.11-go1.27.5-alpine3.25-amd64` | controller image, x86-64 |
+| `v1.15.1-nginx1.31.11-go1.27.5-alpine3.25-arm64` | controller image, arm64 |
+| `v1.15.1-nginx1.31.11-go1.27.5-alpine3.25` | manifest list pointing at both of the above — the tag you deploy |
+| `v1.15.1-nginx1.31.11-go1.27.5-alpine3.25-chroot` | the chroot controller variant (optional, same arch-suffix scheme) |
 | `nginx-base-1.31.11` | the NGINX base image (only needed in the registry for a concurrent multi-platform build) |
 
 Build and push one arch-suffixed tag per architecture, then join them into the unsuffixed manifest-list tag
@@ -212,9 +231,9 @@ Appendix B.
 
 ```bash
 export HUB_REPO=continuousfuckup/ingress-nginx-patch
-export IMG_TAG=v1.15.1-nginx1.31.11-go1.27.5
+export IMG_TAG=v1.15.1-nginx1.31.11-go1.27.5-alpine3.25
 export TARGET_ARCH=amd64                       # must match your nodes
-export BASE_LOCAL=nginx-base:v2.3.2-${TARGET_ARCH}
+export BASE_LOCAL=nginx-base:v2.3.3-${TARGET_ARCH}
 ```
 
 `${IMG_TAG}` stays architecture-free; the arch suffix is added when tagging and pushing, so the same
@@ -280,7 +299,12 @@ Note the image is tagged `${IMG_TAG}-${TARGET_ARCH}` while `VERSION`/ldflags sta
 the arch belongs in the tag, not in the version the controller reports.
 
 For the chroot variant, run the same command from the repo root with
-`-f rootfs/Dockerfile-chroot` added and `-chroot` appended to the tag.
+`-f rootfs/Dockerfile-chroot` added (before the `rootfs` context argument — putting it after is a quoting
+mistake that fails with `resolve : lstat  rootfs: no such file or directory`) and `-chroot` in the tag.
+
+Note the published arch-specific chroot tags read `${IMG_TAG}-chroot-${TARGET_ARCH}`, not
+`${IMG_TAG}-${TARGET_ARCH}-chroot`, so that `-chroot` stays adjacent to the manifest-list tag it belongs to.
+Either ordering builds; retag before pushing if you build with the arch last.
 
 ## Step 3 — verify the image before you push it
 
@@ -455,7 +479,7 @@ Rebuild following Steps 1-4 with `TARGET_ARCH=amd64`, **and publish it under a n
 
 ```bash
 export TARGET_ARCH=amd64
-export BASE_LOCAL=nginx-base:v2.3.2-${TARGET_ARCH}
+export BASE_LOCAL=nginx-base:v2.3.3-${TARGET_ARCH}
 export IMG_TAG=v1.15.1-nginx1.31.11-amd64
 ```
 
@@ -539,12 +563,58 @@ carry the placeholder hash `abc123` and `ssdeep` is cloned unpinned from its def
 
 ## Appendix A — what was verified for this build
 
-### Go 1.27.5 rebuild (current pin)
+### Alpine 3.25.1 rebase (current pin)
+
+Same NGINX core, same Go toolchain and same Lua *pins* as the entry below — but the base OS moved from
+3.23.3 to 3.25.1, so BuildKit could not reuse the `build.sh` layer. The NGINX binary, LuaJIT, OpenResty,
+ModSecurity, brotli and opentelemetry-cpp were all **recompiled from source** against musl 1.2.6, zlib 1.4
+and yaml-cpp 0.9. Nothing here is byte-identical to `v2.3.2`, which is why the Lua gates were repeated this
+time and skipped last time.
+
+Library deltas that the stack was rebuilt against: `musl` 1.2.5-r24 → 1.2.6-r7, `zlib` 1.3.2-r1 → 1.4-r0,
+`yaml-cpp` 0.8.0-r1 → 0.9.0-r0, `grpc` 1.76.0-r2 → 1.85.4-r0, `protobuf` 31.1-r1 → 31.1-r4, `re2`
+2025.11.05-r5, `c-ares` 1.34.9-r0. **`openssl` is identical at 3.5.10-r0 on both branches**, and `pcre`
+8.45-r4 / `pcre2` 10.49-r0 likewise — which removes the largest single source of risk in a base-branch jump.
+
+| Gate | Result |
+| --- | --- |
+| Package resolution | both the builder and runtime `apk add` sets dry-run clean on 3.25.1 (`apk add --simulate`), after swapping `abseil-cpp-crc-cpu-detect` → `abseil-cpp-crc-internal` |
+| Base image, both arches | build clean; `nginx/1.31.11` on both; `patch` confirmed absent |
+| **Module loading** | all **nine** dynamic modules (`modsecurity`, `otel`, both `brotli`, both `geoip2`, both `njs`, `auth_digest`) load together under `nginx -t` on **both** arches, with `modsecurity on;` and `brotli on;` accepted |
+| Dynamic linkage | every `.so` under `/etc/nginx` and `/usr/local/lib` resolves — zero `Error loading shared library` / `=> not found` on both arches. (`ldd` on an nginx dynamic module always reports unresolved `ngx_*` symbols; those resolve against the nginx binary at load time and are not a defect) |
+| Controller + chroot | all four images build on the rebuilt `nginx-base:v2.3.3-*` bases |
+| Binary architecture | all binaries per image (`dumb-init`, `nginx-ingress-controller`, `dbg`, `wait-shutdown`) verified correct arch |
+| Reported versions | `v1.15.1-nginx1.31.11-go1.27.5-alpine3.25` / `nginx/1.31.11` / `Repository: https://github.com/continuousfuckup/ingress-nginx.git`; `/etc/alpine-release` → `3.25.1` |
+| **trivy 0.77.0** | **0 findings** on all four images |
+| **Docker Scout** | **0C 0H 0M 0L** on all four images — the first round where both scanners agree on zero |
+| Lua unit tests | **184/184**, 0 failures, 0 errors |
+| **e2e (full, arm64)** | **451 specs, 0 failures, 0 errors, 0 flakes, 56m10s** at `E2E_NODES=5` against `nginx-base:v2.3.3-arm64` |
+| e2e (amd64) | **not run** — same source and module graph; verified structurally only |
+
+One spec, `[Setting] use-proxy-protocol should enable PROXY Protocol for TCP`, tripped ginkgo's
+`--poll-progress-after=180s` and emitted a Progress Report with a full goroutine dump. That is a slow-spec
+notice, not a failure — the spec passed. Do not mistake it for a stack trace when reading the log.
+
+Published to `docker.io/continuousfuckup/ingress-nginx-patch`:
+
+| Tag | Registry digest |
+| --- | --- |
+| `v1.15.1-nginx1.31.11-go1.27.5-alpine3.25` (manifest list) | `sha256:b1e57dea81ab7d72f800c7e4f46b21078b751b65fabf36223e1b42541f47c68b` |
+| `v1.15.1-nginx1.31.11-go1.27.5-alpine3.25-chroot` (manifest list) | `sha256:21091738cc6ba4d840a452dbc00624678d944ca3b31b9b76982ee13659ef6322` |
+| `v1.15.1-nginx1.31.11-go1.27.5-alpine3.25-amd64` | `sha256:973b1940d017e3d746810c124cea64d95bd75322a5edfa936d0b09ed9357a855` |
+| `v1.15.1-nginx1.31.11-go1.27.5-alpine3.25-arm64` | `sha256:021f6583c9cf0a8b9c0d09960ac9b6fadb638eef50b7f846fb724cb50c373453` |
+| `v1.15.1-nginx1.31.11-go1.27.5-alpine3.25-chroot-amd64` | `sha256:c7587ad6839c25e5d7669fa2640ef69602be19d03e8eb345ca35c56a500e7d71` |
+| `v1.15.1-nginx1.31.11-go1.27.5-alpine3.25-chroot-arm64` | `sha256:b995b3542275c08c7aff21436c6a688a86ee0a6275869f173742d79b5586f8df` |
+
+Both manifest lists confirmed to carry `linux/amd64` and `linux/arm64`. Digests were read back from the
+registry with `docker buildx imagetools inspect --raw … | shasum -a 256`, not copied from the push output.
+
+### Go 1.27.5 rebuild (superseded by the Alpine 3.25.1 rebase above)
 
 Same NGINX core and same Lua stack as the entries below. BuildKit kept the `build.sh` layer across the base
 rebuild, so the NGINX binary, OpenResty and every Lua module are byte-identical to the `v2.3.1` base — only
 the runtime `apk` layer changed, which is where `patch` was dropped. That is why the Lua gates were not
-repeated: there is nothing new for them to exercise.
+repeated: there was nothing new for them to exercise.
 
 | Gate | Result |
 | --- | --- |
@@ -554,7 +624,7 @@ repeated: there is nothing new for them to exercise.
 | Reported versions | `v1.15.1-nginx1.31.11-go1.27.5` / `nginx/1.31.11`, and `Repository:` now reports this fork rather than `kubernetes/ingress-nginx` |
 | Embedded toolchain | `go version` on the shipped binary reports `go1.27.5` |
 | **trivy 0.77.0** | **0 findings** on all four images |
-| **Docker Scout** | **5 findings, zero fixable** — identical on amd64 and arm64; down from 8 on `-go1.26.12`. See *Scanner coverage* above |
+| **Docker Scout** | **5 findings**, reported as zero-fixable — identical on amd64 and arm64; down from 8 on `-go1.26.12`. All five were in fact fixed on Alpine 3.25; see *Scanner coverage* above |
 | **e2e (full, arm64)** | **451 specs, 0 failures, 0 errors, 2 skipped, 1h26m51s** at `E2E_NODES=3` against `nginx-base:v2.3.2-arm64` |
 | Lua unit tests | not re-run — Lua stack byte-identical to the previous base (see above) |
 | e2e (amd64) | **not run** — same source and module graph; verified structurally only |
@@ -706,8 +776,8 @@ list that points at both. Peak memory is then the same as a single-arch build, a
 
 ```bash
 # 1. per-arch images, built sequentially (Steps 0-3 for each arch)
-#    -> continuousfuckup/ingress-nginx-patch:v1.15.1-nginx1.31.11-go1.27.5-amd64
-#    -> continuousfuckup/ingress-nginx-patch:v1.15.1-nginx1.31.11-go1.27.5-arm64
+#    -> continuousfuckup/ingress-nginx-patch:v1.15.1-nginx1.31.11-go1.27.5-alpine3.25-amd64
+#    -> continuousfuckup/ingress-nginx-patch:v1.15.1-nginx1.31.11-go1.27.5-alpine3.25-arm64
 
 # 2. push both arch-specific tags
 docker push ${HUB_REPO}:${IMG_TAG}-amd64
